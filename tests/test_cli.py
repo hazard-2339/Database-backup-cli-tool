@@ -26,3 +26,20 @@ def test_invalid_db_type_is_rejected():
 def test_missing_database_is_rejected():
     result = runner.invoke(app, ["backup", "--db-type", "mysql"])
     assert result.exit_code != 0
+
+def test_test_connection_success(monkeypatch):
+    monkeypatch.setattr("dbbackup.cli.check_connection", lambda cfg: None)
+    result = runner.invoke(app, ["test-connection", "--db-type", "postgres", "--database", "shop"])
+    assert result.exit_code == 0
+    assert "Connection OK" in result.output
+
+
+def test_test_connection_failure_exits_with_1(monkeypatch):
+    from dbbackup.connection import ConnectionTestError
+
+    def boom(cfg):
+        raise ConnectionTestError("nope")
+
+    monkeypatch.setattr("dbbackup.cli.check_connection", boom)
+    result = runner.invoke(app, ["test-connection", "--db-type", "postgres", "--database", "shop"])
+    assert result.exit_code == 1
