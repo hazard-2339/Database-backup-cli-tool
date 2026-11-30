@@ -1,0 +1,60 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Run database backup CLI help",
+      "type": "process",
+      "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+      "args": [
+        "-m",
+        "dbbackup.cli",
+        "--help"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Run tests",
+      "type": "process",
+      "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+      "args": [
+        "-m",
+        "pytest"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Git Stage All",
+      "type": "shell",
+      "command": "git",
+      "args": ["add", "."],
+      "problemMatcher": []
+    },
+   {
+  "label": "Git Commit",
+  "type": "shell",
+  "command": "git",
+  "args": ["commit", "-m", "${input:commitMessage}"],
+  "dependsOn": "Git Stage All",
+  "dependsOrder": "sequence",
+  "problemMatcher": []
+}
+  ],
+  "inputs": [
+    {
+      "id": "commitMessage",
+      "type": "promptString",
+      "description": "Enter your Git commit message",
+      "default": "Update project"
+    }
+  ]
+}
