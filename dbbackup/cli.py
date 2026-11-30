@@ -1,26 +1,33 @@
-from enum import Enum
-
 import typer
+
+from dbbackup.config import ConnectionConfig, DbType, password_from_env
+from dbbackup.connection import ConnectionTestError, check_connection
 
 app = typer.Typer(help="Database backup utility: back up, restore and test connections.")
 
 
-class DbType(str, Enum):
-    postgres = "postgres"
-    mysql = "mysql"
-    mongodb = "mongodb"
+def build_config(db_type, host, port, user, database) -> ConnectionConfig:
+    return ConnectionConfig(
+        db_type=db_type,
+        host=host,
+        port=port,
+        user=user,
+        password=password_from_env(),
+        database=database,
+    )
 
 
 @app.command()
 def backup(
     db_type: DbType = typer.Option(..., help="Type of database to back up."),
     host: str = typer.Option("localhost", help="Database server host."),
-    port: int = typer.Option(0, help="Database port (0 = use the default for the db type)."),
+    port: int = typer.Option(0, min=0, max=65535, help="Database port (0 = default for the db type)."),
     user: str = typer.Option("", help="Database username."),
     database: str = typer.Option(..., help="Name of the database to back up."),
 ):
     """Create a backup of a database."""
-    typer.echo(f"Backing up '{database}' ({db_type.value}) on {host}")
+    cfg = build_config(db_type, host, port, user, database)
+    typer.echo(f"Backing up '{cfg.database}' ({cfg.db_type.value}) on {cfg.host}:{cfg.port}")
 
 
 @app.command()
@@ -36,9 +43,20 @@ def restore(
 def test_connection(
     db_type: DbType = typer.Option(..., help="Type of database to test."),
     host: str = typer.Option("localhost", help="Database server host."),
+    port: int = typer.Option(0, min=0, max=65535, help="Database port (0 = default for the db type)."),
+    user: str = typer.Option("", help="Database username."),
+    database: str = typer.Option(..., help="Name of the database to test."),
 ):
-    """Check that the database can be reached."""
-    typer.echo(f"Testing connection to {db_type.value} on {host}")
+    """Check that the database can be reached with the given credentials."""
+    cfg = build_config(db_type, host, port, user, database)
+    try:
+        check_connection(cfg)
+    except ConnectionTestError as error:
+        typer.echo(f"Connection failed: {error}", err=True)
+        raise typer.Exit(code=1)
+    typer.echo(
+        f"Connection OK: {cfg.db_type.value} at {cfg.host}:{cfg.port}, database '{cfg.database}'"
+    )
 
 
 if __name__ == "__main__":
