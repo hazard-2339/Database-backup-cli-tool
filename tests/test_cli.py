@@ -58,3 +58,23 @@ def test_test_connection_failure_exits_with_1(monkeypatch):
     monkeypatch.setattr("dbbackup.cli.check_connection", boom)
     result = runner.invoke(app, ["test-connection", "--db-type", "postgres", "--database", "shop"])
     assert result.exit_code == 1
+
+def test_restore_dry_run_prints_items(monkeypatch):
+    monkeypatch.setattr("dbbackup.cli.run_restore", lambda cfg, f, t, d: ["216; 1259 1 TABLE public customers postgres"])
+    result = runner.invoke(
+        app, ["restore", "--db-type", "postgres", "--database", "shop", "--file", "x.dump", "--dry-run"]
+    )
+    assert result.exit_code == 0
+    assert "Dry run: 1 items" in result.output
+
+
+def test_restore_failure_exits_with_1(monkeypatch):
+    from dbbackup.restore import RestoreError
+
+    def boom(cfg, f, t, d):
+        raise RestoreError("bad file")
+
+    monkeypatch.setattr("dbbackup.cli.check_connection", lambda cfg: None)
+    monkeypatch.setattr("dbbackup.cli.run_restore", boom)
+    result = runner.invoke(app, ["restore", "--db-type", "postgres", "--database", "shop", "--file", "x.dump"])
+    assert result.exit_code == 1    
