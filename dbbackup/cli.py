@@ -1,5 +1,6 @@
 import typer
 
+from dbbackup.backup import BackupError, format_size, run_backup
 from dbbackup.config import ConnectionConfig, DbType, password_from_env
 from dbbackup.connection import ConnectionTestError, check_connection
 
@@ -24,10 +25,18 @@ def backup(
     port: int = typer.Option(0, min=0, max=65535, help="Database port (0 = default for the db type)."),
     user: str = typer.Option("", help="Database username."),
     database: str = typer.Option(..., help="Name of the database to back up."),
+    output_dir: str = typer.Option("backups", help="Folder where the backup file is saved."),
 ):
-    """Create a backup of a database."""
+    """Create a full, compressed backup of a database."""
     cfg = build_config(db_type, host, port, user, database)
     typer.echo(f"Backing up '{cfg.database}' ({cfg.db_type.value}) on {cfg.host}:{cfg.port}")
+    try:
+        check_connection(cfg)
+        path = run_backup(cfg, output_dir)
+    except (ConnectionTestError, BackupError) as error:
+        typer.echo(f"Backup failed: {error}", err=True)
+        raise typer.Exit(code=1)
+    typer.echo(f"Backup complete: {path} ({format_size(path.stat().st_size)})")
 
 
 @app.command()
