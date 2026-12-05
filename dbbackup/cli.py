@@ -1,3 +1,4 @@
+import tempfile
 from typing import Optional
 
 import typer
@@ -5,9 +6,19 @@ import typer
 from dbbackup.backup import BackupError, format_size, run_backup
 from dbbackup.config import ConnectionConfig, DbType, password_from_env
 from dbbackup.connection import ConnectionTestError, check_connection
+from dbbackup.logger import setup_logging
 from dbbackup.restore import RestoreError, run_restore
+from dbbackup.storage import StorageError, StorageType, fetch_backup, get_storage
+from dbbackup.tracking import tracked
 
 app = typer.Typer(help="Database backup utility: back up, restore and test connections.")
+
+
+@app.callback()
+def main():
+    problem = setup_logging()
+    if problem:
+        typer.echo(f"Warning: cannot write the log file ({problem}).", err=True)
 
 
 def build_config(db_type, host, port, user, database) -> ConnectionConfig:
@@ -28,18 +39,41 @@ def backup(
     port: int = typer.Option(0, min=0, max=65535, help="Database port (0 = default for the db type)."),
     user: str = typer.Option("", help="Database username."),
     database: str = typer.Option(..., help="Name of the database to back up."),
-    output_dir: str = typer.Option("backups", help="Folder where the backup file is saved."),
+    output_dir: str = typer.Option("backups", help="Local folder where the backup file is saved."),
+    storage: StorageType = typer.Option(StorageType.local, help="Also keep a copy in: local (default) or s3."),
+    bucket: str = typer.Option("", help="S3 bucket name (required with --storage s3)."),
+    prefix: str = typer.Option("", help="Folder inside the bucket, for example backups/shop."),
 ):
     """Create a full, compressed backup of a database."""
+    if storage == StorageType.s3 and not bucket:
+        raise typer.BadParameter("--bucket is required when --storage is s3.")
     cfg = build_config(db_type, host, port, user, database)
     typer.echo(f"Backing up '{cfg.database}' ({cfg.db_type.value}) on {cfg.host}:{cfg.port}")
+    backend = get_storage(storage, bucket, prefix)
     try:
-        check_connection(cfg)
-        path = run_backup(cfg, output_dir)
-    except (ConnectionTestError, BackupError) as error:
+        with tracked(
+            "backup", database=cfg.database, db_type=cfg.db_type.value,
+            host=cfg.host, port=cfg.port, storage=storage.value,
+        ) as op:
+            check_connection(cfg)
+            if backend:
+                backend.check()
+            path = run_backup(cfg, output_dir)
+            size = format_size(path.stat().st_size)
+            op.details.update(file=str(path), size=size)
+            typer.echo(f"Backup complete: {path} ({size})")
+            if backend:
+                try:
+                    location = backend.upload(path)
+                except StorageError as error:
+                    raise StorageError(
+                        f"Upload failed: {error}\nThe backup is still saved locally at {path}"
+                    ) from None
+                op.details["stored"] = location
+                typer.echo(f"Uploaded to {location}")
+    except (ConnectionTestError, BackupError, StorageError) as error:
         typer.echo(f"Backup failed: {error}", err=True)
         raise typer.Exit(code=1)
-    typer.echo(f"Backup complete: {path} ({format_size(path.stat().st_size)})")
 
 
 @app.command()
@@ -49,7 +83,7 @@ def restore(
     port: int = typer.Option(0, min=0, max=65535, help="Database port (0 = default for the db type)."),
     user: str = typer.Option("", help="Database username."),
     database: str = typer.Option(..., help="Database to restore into (it must already exist)."),
-    file: str = typer.Option(..., help="Path to the backup file."),
+    file: str = typer.Option(..., help="Backup file: a local path or an s3://bucket/path/file.dump address."),
     table: Optional[list[str]] = typer.Option(
         None, "--table", "-t",
         help="Restore only this table. Repeat for several: --table customers --table orders.",
@@ -59,11 +93,25 @@ def restore(
     """Restore a database (or only some tables) from a backup file."""
     cfg = build_config(db_type, host, port, user, database)
     tables = table or []
-    try:
+
+    def do_restore():
         if not dry_run:
             check_connection(cfg)
-        items = run_restore(cfg, file, tables, dry_run)
-    except (ConnectionTestError, RestoreError) as error:
+        with tempfile.TemporaryDirectory() as tmp:
+            local_file = fetch_backup(file, tmp)
+            return run_restore(cfg, local_file, tables, dry_run)
+
+    try:
+        if dry_run:
+            items = do_restore()
+        else:
+            with tracked(
+                "restore", database=cfg.database, db_type=cfg.db_type.value,
+                host=cfg.host, port=cfg.port, source=file, tables=",".join(tables) or "all",
+            ) as op:
+                items = do_restore()
+                op.details["items"] = len(items)
+    except (ConnectionTestError, RestoreError, StorageError) as error:
         typer.echo(f"Restore failed: {error}", err=True)
         raise typer.Exit(code=1)
     if dry_run:
