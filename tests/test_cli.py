@@ -78,3 +78,69 @@ def test_restore_failure_exits_with_1(monkeypatch):
     monkeypatch.setattr("dbbackup.cli.run_restore", boom)
     result = runner.invoke(app, ["restore", "--db-type", "postgres", "--database", "shop", "--file", "x.dump"])
     assert result.exit_code == 1    
+
+def _read_log():
+    import os
+    from pathlib import Path
+
+    return Path(os.environ["DBBACKUP_LOG_FILE"]).read_text(encoding="utf-8")
+
+
+def test_backup_is_logged_and_never_logs_the_password(monkeypatch, tmp_path):
+    _fake_backup(monkeypatch, tmp_path)
+    monkeypatch.setenv("DB_PASSWORD", "supersecret123")
+    result = runner.invoke(app, ["backup", "--db-type", "postgres", "--database", "shop"])
+    assert result.exit_code == 0
+    text = _read_log()
+    assert "backup finished" in text and "status=success" in text and "database=shop" in text
+    assert "supersecret123" not in text
+
+
+def test_failed_backup_is_logged_as_an_error(monkeypatch):
+    from dbbackup.backup import BackupError
+
+    def boom(cfg, out):
+        raise BackupError("disk full")
+
+    monkeypatch.setattr("dbbackup.cli.check_connection", lambda cfg: None)
+    monkeypatch.setattr("dbbackup.cli.run_backup", boom)
+    result = runner.invoke(app, ["backup", "--db-type", "postgres", "--database", "shop"])
+    assert result.exit_code == 1
+    text = _read_log()
+    assert "| ERROR |" in text and "status=failed" in text and "BackupError: disk full" in text
+
+
+def test_backup_sends_slack_messages(monkeypatch, tmp_path):
+    _fake_backup(monkeypatch, tmp_path)
+    sent = []
+    monkeypatch.setenv("SLACK_WEBHOOK_URL", "https://hooks.example/abc")
+    monkeypatch.setattr("dbbackup.tracking.send_slack", lambda url, text: sent.append(text))
+    runner.invoke(app, ["backup", "--db-type", "postgres", "--database", "shop"])
+    assert len(sent) == 1 and "Backup succeeded" in sent[0] and "database: shop" in sent[0]
+
+
+def test_slack_outage_does_not_change_the_exit_code(monkeypatch, tmp_path):
+    from dbbackup.notify import NotificationError
+
+    def down(url, text):
+        raise NotificationError("Could not reach Slack.")
+
+    _fake_backup(monkeypatch, tmp_path)
+    monkeypatch.setenv("SLACK_WEBHOOK_URL", "https://hooks.example/abc")
+    monkeypatch.setattr("dbbackup.tracking.send_slack", down)
+    result = runner.invoke(app, ["backup", "--db-type", "postgres", "--database", "shop"])
+    assert result.exit_code == 0
+    assert "Warning: Slack notification failed" in result.output
+
+
+def test_real_restore_is_notified_but_a_dry_run_is_not(monkeypatch):
+    sent = []
+    monkeypatch.setenv("SLACK_WEBHOOK_URL", "https://hooks.example/abc")
+    monkeypatch.setattr("dbbackup.tracking.send_slack", lambda url, text: sent.append(text))
+    monkeypatch.setattr("dbbackup.cli.check_connection", lambda cfg: None)
+    monkeypatch.setattr("dbbackup.cli.run_restore", lambda cfg, f, t, d: ["216; 1259 1 TABLE public customers postgres"])
+    base = ["restore", "--db-type", "postgres", "--database", "shop", "--file", "x.dump"]
+    runner.invoke(app, base + ["--dry-run"])
+    assert sent == []
+    runner.invoke(app, base)
+    assert len(sent) == 1 and "Restore succeeded" in sent[0] and "items: 1" in sent[0]    
