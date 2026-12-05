@@ -1,11 +1,11 @@
 import subprocess
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 
 from dbbackup import backup
-from dbbackup.backup import BackupError, format_size, run_backup
-from dbbackup.config import ConnectionConfig, DbType
+from dbbackup.backup import BackupError, format_size, reserve_backup_path, run_backupfrom dbbackup.config import ConnectionConfig, DbType
 
 CFG = ConnectionConfig(db_type=DbType.postgres, database="shop", user="postgres", password="x")
 
@@ -39,10 +39,11 @@ def test_failure_leaves_no_files_behind(monkeypatch, tmp_path):
 def test_pg_dump_not_installed(monkeypatch, tmp_path):
     def missing(cmd, **kwargs):
         raise FileNotFoundError()
-
     monkeypatch.setattr(backup.subprocess, "run", missing)
     with pytest.raises(BackupError, match="was not found"):
         run_backup(CFG, tmp_path)
+    assert list(tmp_path.iterdir()) == []  # the reserved name was released again
+        
 
 
 def test_missing_output_folder_is_created(monkeypatch, tmp_path):
@@ -62,3 +63,37 @@ def test_format_size():
     assert format_size(500) == "500.0 B"
     assert format_size(2048) == "2.0 KB"
     assert format_size(5 * 1024 * 1024) == "5.0 MB"
+
+def test_two_backups_in_the_same_second_do_not_overwrite_each_other(monkeypatch, tmp_path):
+    class FixedClock:
+        @staticmethod
+        def now():
+            return datetime(2026, 12, 5, 17, 20, 48)
+
+    monkeypatch.setattr(backup, "datetime", FixedClock)
+    monkeypatch.setattr(backup.subprocess, "run", fake_pg_dump())
+    first = run_backup(CFG, tmp_path)
+    second = run_backup(CFG, tmp_path)
+    assert first != second and first.exists() and second.exists()
+    assert first.name == "shop_full_2026-12-05_172048.dump"
+    assert second.name == "shop_full_2026-12-05_172048_2.dump"
+
+
+def test_runs_starting_at_the_same_moment_get_different_names(monkeypatch, tmp_path):
+    class FixedClock:
+        @staticmethod
+        def now():
+            return datetime(2026, 12, 5, 17, 20, 48)
+
+    monkeypatch.setattr(backup, "datetime", FixedClock)
+    final1, partial1 = reserve_backup_path(CFG, tmp_path)
+    final2, partial2 = reserve_backup_path(CFG, tmp_path)  # the first run has not finished yet
+    assert final1 != final2
+    assert partial1.exists() and partial2.exists()
+
+
+def test_unusable_output_folder_gives_a_clear_error(tmp_path):
+    not_a_folder = tmp_path / "file.txt"
+    not_a_folder.write_text("x")
+    with pytest.raises(BackupError, match="Cannot use the output folder"):
+        run_backup(CFG, not_a_folder / "backups")    
