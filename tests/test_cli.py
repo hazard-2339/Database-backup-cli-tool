@@ -11,6 +11,7 @@ def test_help_lists_commands():
     for name in ("backup", "restore", "test-connection"):
         assert name in result.output
 
+
 def test_backup_runs_with_valid_input(monkeypatch, tmp_path):
     fake_file = tmp_path / "shop_full.dump"
     fake_file.write_bytes(b"data")
@@ -33,6 +34,7 @@ def test_backup_failure_exits_with_1(monkeypatch):
     result = runner.invoke(app, ["backup", "--db-type", "postgres", "--database", "shop"])
     assert result.exit_code == 1
 
+
 def test_invalid_db_type_is_rejected():
     result = runner.invoke(app, ["backup", "--db-type", "oracle", "--database", "shop"])
     assert result.exit_code != 0
@@ -41,6 +43,7 @@ def test_invalid_db_type_is_rejected():
 def test_missing_database_is_rejected():
     result = runner.invoke(app, ["backup", "--db-type", "mysql"])
     assert result.exit_code != 0
+
 
 def test_test_connection_success(monkeypatch):
     monkeypatch.setattr("dbbackup.cli.check_connection", lambda cfg: None)
@@ -58,6 +61,7 @@ def test_test_connection_failure_exits_with_1(monkeypatch):
     monkeypatch.setattr("dbbackup.cli.check_connection", boom)
     result = runner.invoke(app, ["test-connection", "--db-type", "postgres", "--database", "shop"])
     assert result.exit_code == 1
+
 
 def test_restore_dry_run_prints_items(monkeypatch):
     monkeypatch.setattr("dbbackup.cli.run_restore", lambda cfg, f, t, d: ["216; 1259 1 TABLE public customers postgres"])
@@ -77,7 +81,59 @@ def test_restore_failure_exits_with_1(monkeypatch):
     monkeypatch.setattr("dbbackup.cli.check_connection", lambda cfg: None)
     monkeypatch.setattr("dbbackup.cli.run_restore", boom)
     result = runner.invoke(app, ["restore", "--db-type", "postgres", "--database", "shop", "--file", "x.dump"])
-    assert result.exit_code == 1    
+    assert result.exit_code == 1
+
+
+class FakeStorage:
+    def __init__(self, fail_upload=False):
+        self.fail_upload = fail_upload
+        self.uploaded = []
+
+    def check(self):
+        pass
+
+    def upload(self, path):
+        from dbbackup.storage import StorageError
+
+        if self.fail_upload:
+            raise StorageError("network down")
+        self.uploaded.append(path)
+        return f"s3://bucket/{path.name}"
+
+
+def _fake_backup(monkeypatch, tmp_path):
+    fake_file = tmp_path / "shop_full.dump"
+    fake_file.write_bytes(b"data")
+    monkeypatch.setattr("dbbackup.cli.check_connection", lambda cfg: None)
+    monkeypatch.setattr("dbbackup.cli.run_backup", lambda cfg, out: fake_file)
+
+
+def test_backup_to_s3_requires_a_bucket():
+    result = runner.invoke(app, ["backup", "--db-type", "postgres", "--database", "shop", "--storage", "s3"])
+    assert result.exit_code == 2
+
+
+def test_backup_to_s3_uploads_the_file(monkeypatch, tmp_path):
+    _fake_backup(monkeypatch, tmp_path)
+    storage = FakeStorage()
+    monkeypatch.setattr("dbbackup.cli.get_storage", lambda kind, bucket, prefix: storage)
+    result = runner.invoke(
+        app, ["backup", "--db-type", "postgres", "--database", "shop", "--storage", "s3", "--bucket", "b"]
+    )
+    assert result.exit_code == 0
+    assert "Uploaded to s3://bucket/shop_full.dump" in result.output
+    assert len(storage.uploaded) == 1
+
+
+def test_failed_upload_keeps_local_backup_and_exits_1(monkeypatch, tmp_path):
+    _fake_backup(monkeypatch, tmp_path)
+    monkeypatch.setattr("dbbackup.cli.get_storage", lambda kind, bucket, prefix: FakeStorage(fail_upload=True))
+    result = runner.invoke(
+        app, ["backup", "--db-type", "postgres", "--database", "shop", "--storage", "s3", "--bucket", "b"]
+    )
+    assert result.exit_code == 1
+    assert "still saved locally" in result.output
+
 
 def _read_log():
     import os
@@ -143,4 +199,4 @@ def test_real_restore_is_notified_but_a_dry_run_is_not(monkeypatch):
     runner.invoke(app, base + ["--dry-run"])
     assert sent == []
     runner.invoke(app, base)
-    assert len(sent) == 1 and "Restore succeeded" in sent[0] and "items: 1" in sent[0]    
+    assert len(sent) == 1 and "Restore succeeded" in sent[0] and "items: 1" in sent[0]

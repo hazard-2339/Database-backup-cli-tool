@@ -83,4 +83,4 @@ def backup_postgres(cfg: ConnectionConfig, output_dir) -> Path:
 def run_backup(cfg: ConnectionConfig, output_dir) -> Path:
     if cfg.db_type == DbType.postgres:
         return backup_postgres(cfg, output_dir)
-    raise BackupError(f"Backups for {cfg.db_type.value} are not implemented yet.")P
+    raise BackupError(f"Backups for {cfg.db_type.value} are not implemented yet.")

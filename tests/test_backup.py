@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 
 from dbbackup import backup
-from dbbackup.backup import BackupError, format_size, reserve_backup_path, run_backupfrom dbbackup.config import ConnectionConfig, DbType
-
+from dbbackup.backup import BackupError, format_size, reserve_backup_path, run_backup
+from dbbackup.config import ConnectionConfig, DbType
 CFG = ConnectionConfig(db_type=DbType.postgres, database="shop", user="postgres", password="x")
 
 
