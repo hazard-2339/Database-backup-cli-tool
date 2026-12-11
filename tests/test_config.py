@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from dbbackup.config import ConnectionConfig, DbType
+from dbbackup.config import BackupType, ConnectionConfig, DbType
 
 
 def test_default_ports():
@@ -22,3 +22,8 @@ def test_invalid_port_is_rejected():
 def test_password_is_hidden_from_repr():
     cfg = ConnectionConfig(db_type=DbType.postgres, database="d", password="topsecret")
     assert "topsecret" not in repr(cfg)
+
+
+def test_backup_type_values():
+    assert BackupType("full") is BackupType.full
+    assert [t.value for t in BackupType] == ["full", "incremental", "differential"]    

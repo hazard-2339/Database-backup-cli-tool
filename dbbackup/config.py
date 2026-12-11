@@ -9,6 +9,11 @@ class DbType(str, Enum):
     mysql = "mysql"
     mongodb = "mongodb"
 
+class BackupType(str, Enum):
+    full = "full"
+    incremental = "incremental"
+    differential = "differential"    
+
 
 DEFAULT_PORTS = {
     DbType.postgres: 5432,
