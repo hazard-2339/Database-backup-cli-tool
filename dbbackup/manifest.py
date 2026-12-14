@@ -106,4 +106,4 @@ def list_manifests(folder, db_type: Optional[DbType] = None,
             continue
         found.append(manifest)
     # Sort by real time, not by text: the UTC offset in the text can change.
-    return sorted(found, key=lambda m: (datetime.fromisoformat(m.created), m.file))g
+    return sorted(found, key=lambda m: (datetime.fromisoformat(m.created), m.file))
