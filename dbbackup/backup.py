@@ -3,7 +3,9 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
-from dbbackup.config import ConnectionConfig, DbType
+from dbbackup.config import ConnectionConfig, DbType 
+
+from dbbackup.manifest import write_manifest
 
 
 class BackupError(Exception):
@@ -82,5 +84,13 @@ def backup_postgres(cfg: ConnectionConfig, output_dir) -> Path:
 
 def run_backup(cfg: ConnectionConfig, output_dir) -> Path:
     if cfg.db_type == DbType.postgres:
-        return backup_postgres(cfg, output_dir)
-    raise BackupError(f"Backups for {cfg.db_type.value} are not implemented yet.")
+        path = backup_postgres(cfg, output_dir)
+    else:
+        raise BackupError(f"Backups for {cfg.db_type.value} are not implemented yet.")
+    try:
+        write_manifest(path, db_type=cfg.db_type, database=cfg.database)
+    except OSError as error:
+        raise BackupError(
+            f"The backup was saved at {path}, but its manifest could not be written: {error}"
+        ) from None
+    return path
