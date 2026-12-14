@@ -8,6 +8,7 @@ from dbbackup.config import ConnectionConfig, DbType, password_from_env
 from dbbackup.connection import ConnectionTestError, check_connection
 from dbbackup.logger import setup_logging
 from dbbackup.restore import RestoreError, run_restore
+from dbbackup.retention import RetentionError, prune
 from dbbackup.storage import StorageError, StorageType, fetch_backup, get_storage
 from dbbackup.tracking import tracked
 
@@ -141,6 +142,43 @@ def test_connection(
         f"Connection OK: {cfg.db_type.value} at {cfg.host}:{cfg.port}, database '{cfg.database}'"
     )
 
+@app.command("prune")
+def prune_command(
+    keep_full: int = typer.Option(..., min=1, help="How many of the newest full backups to keep for each database."),
+    folder: str = typer.Option("backups", help="Local folder that holds the backups."),
+    db_type: Optional[DbType] = typer.Option(None, help="Only prune backups of this database type."),
+    database: Optional[str] = typer.Option(None, help="Only prune backups of this database."),
+    yes: bool = typer.Option(False, "--yes", help="Really delete. Without it, only show what would be deleted."),
+):
+    """Delete old backups, keeping the newest full backups and everything built on them."""
+    try:
+        if yes:
+            with tracked("prune", folder=folder, keep_full=keep_full) as op:
+                plan = prune(folder, keep_full, db_type, database, dry_run=False)
+                op.details.update(deleted=len(plan.files_to_delete),
+                                  freed=format_size(plan.bytes_to_free))
+        else:
+            plan = prune(folder, keep_full, db_type, database, dry_run=True)
+    except RetentionError as error:
+        typer.echo(f"Prune failed: {error}", err=True)
+        raise typer.Exit(code=1)
+
+    for chain in plan.keep:
+        typer.echo(f"Keep    {chain.full.file} (+{len(chain.deltas)} dependent)")
+    for chain in plan.delete:
+        for name in chain.files:
+            typer.echo(f"Delete  {name}")
+    for orphan in plan.orphans:
+        typer.echo(f"Warning: {orphan.file} has no full backup in this folder; left alone.", err=True)
+
+    count = len(plan.files_to_delete)
+    size = format_size(plan.bytes_to_free)
+    if count == 0:
+        typer.echo("Nothing to delete.")
+    elif yes:
+        typer.echo(f"Deleted {count} backups, freed {size}.")
+    else:
+        typer.echo(f"Dry run: {count} backups ({size}) would be deleted. Add --yes to delete them.")
 
 if __name__ == "__main__":
     app()
