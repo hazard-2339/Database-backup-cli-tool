@@ -5,8 +5,14 @@ from pathlib import Path
 import pytest
 
 from dbbackup import backup
+
 from dbbackup.backup import BackupError, format_size, reserve_backup_path, run_backup
+
 from dbbackup.config import ConnectionConfig, DbType
+
+from dbbackup.config import BackupType, ConnectionConfig, DbType
+
+from dbbackup.manifest import manifest_path, read_manifest, sha256_file
 CFG = ConnectionConfig(db_type=DbType.postgres, database="shop", user="postgres", password="x")
 
 
@@ -97,3 +103,25 @@ def test_unusable_output_folder_gives_a_clear_error(tmp_path):
     not_a_folder.write_text("x")
     with pytest.raises(BackupError, match="Cannot use the output folder"):
         run_backup(CFG, not_a_folder / "backups")    
+
+
+
+def test_backup_writes_a_manifest(monkeypatch, tmp_path):
+    monkeypatch.setattr(backup.subprocess, "run", fake_pg_dump())
+    path = run_backup(CFG, tmp_path)
+    manifest = read_manifest(path)
+    assert manifest_path(path).exists()
+    assert manifest.file == path.name
+    assert manifest.database == "shop"
+    assert manifest.backup_type == BackupType.full
+    assert manifest.size == path.stat().st_size
+    assert manifest.sha256 == sha256_file(path)
+
+
+def test_manifest_write_failure_is_a_backup_error(monkeypatch, tmp_path):
+    def disk_full(*args, **kwargs):
+        raise OSError("No space left on device")
+    monkeypatch.setattr(backup.subprocess, "run", fake_pg_dump())
+    monkeypatch.setattr(backup, "write_manifest", disk_full)
+    with pytest.raises(BackupError, match="manifest could not be written"):
+        run_backup(CFG, tmp_path)        
