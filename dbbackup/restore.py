@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from dbbackup.config import ConnectionConfig, DbType
+from dbbackup.manifest import ManifestError, verify_backup
 
 
 class RestoreError(Exception):
@@ -144,7 +145,18 @@ def restore_postgres(cfg: ConnectionConfig, backup_file, tables: list, dry_run: 
     return visible
 
 
+def check_backup(backup_file) -> None:
+    path = Path(backup_file)
+    if not path.is_file():
+        return
+    try:
+        verify_backup(path)
+    except ManifestError as error:
+        raise RestoreError(f"{error}\nRefusing to restore from a damaged backup.") from None
+
+
 def run_restore(cfg: ConnectionConfig, backup_file, tables: list, dry_run: bool) -> list:
+    check_backup(backup_file)
     if cfg.db_type == DbType.postgres:
         return restore_postgres(cfg, backup_file, tables, dry_run)
     raise RestoreError(f"Restores for {cfg.db_type.value} are not implemented yet.")
