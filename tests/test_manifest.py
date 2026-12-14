@@ -2,7 +2,12 @@ import pytest
 
 from dbbackup.config import BackupType, DbType
 from dbbackup.manifest import (
-    ManifestError, list_manifests, manifest_path, read_manifest, verify_backup, write_manifest,
+    ManifestError,
+    list_manifests,
+    manifest_path,
+    read_manifest,
+    verify_backup,
+    write_manifest,
 )
 
 
