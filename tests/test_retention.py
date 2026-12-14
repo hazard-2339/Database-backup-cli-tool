@@ -13,7 +13,7 @@ START = datetime(2026, 12, 1, tzinfo=timezone.utc)
 def make_manifest(name, day, backup_type=BackupType.full, base_full=None, database="shop"):
     return Manifest(
         file=name,
-        db_type=DbType.sqlite,
+        db_type=DbType.postgres,
         database=database,
         backup_type=backup_type,
         created=(START + timedelta(days=day)).isoformat(),
