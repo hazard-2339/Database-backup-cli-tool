@@ -21,7 +21,7 @@ def test_lists_backups_oldest_first(tmp_path):
     assert result.output.index("shop_full_1.dump") < result.output.index("shop_full_2.dump")
     assert "full" in result.output and "2.0 KB" in result.output
     assert "2 backups, 4.0 KB in total." in result.output
-P
+
 
 def test_database_filter(tmp_path):
     make_backup(tmp_path, "shop_full_1.dump")
