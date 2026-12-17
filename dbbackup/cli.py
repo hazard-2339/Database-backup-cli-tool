@@ -205,7 +205,7 @@ def list_command(
     total = format_size(sum(m.size for m in manifests))
     typer.echo(f"{len(manifests)} backups, {total} in total.")
 
-    @app.command("verify")
+@app.command("verify")
 def verify_command(
     folder: str = typer.Option("backups", help="Local folder that holds the backups."),
     db_type: Optional[DbType] = typer.Option(None, help="Only check backups of this database type."),

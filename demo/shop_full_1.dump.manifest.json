@@ -1,0 +1,12 @@
+{
+  "format_version": 1,
+  "file": "shop_full_1.dump",
+  "db_type": "postgres",
+  "database": "shop",
+  "backup_type": "full",
+  "created": "2026-12-18T01:18:34.646492+03:00",
+  "size": 9,
+  "sha256": "341b120cdb1ba34f931a32029be2c1a5e2a73bd75e44bbe1a3c820ce73edbb84",
+  "parent": null,
+  "base_full": null
+}
