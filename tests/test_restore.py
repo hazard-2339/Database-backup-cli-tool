@@ -5,6 +5,7 @@ import pytest
 
 from dbbackup import restore
 from dbbackup.config import ConnectionConfig, DbType
+from dbbackup.manifest import write_manifest
 from dbbackup.restore import RestoreError, parse_toc, run_restore, select_entries
 
 # Real output of `pg_restore --list --verbose` for a database with two related tables.
@@ -164,3 +165,26 @@ def test_unsupported_database_type(tmp_path):
     cfg = ConnectionConfig(db_type=DbType.mysql, database="d")
     with pytest.raises(RestoreError, match="not implemented yet"):
         run_restore(cfg, tmp_path / "x", [], dry_run=True)
+
+
+
+def test_damaged_backup_is_refused_before_pg_restore_runs(monkeypatch, tmp_path):
+    backup = tmp_path / "b.dump"
+    backup.write_bytes(b"good data")
+    write_manifest(backup, db_type=DbType.postgres, database="shop")
+    backup.write_bytes(b"bad! data")
+    calls = []
+    monkeypatch.setattr(restore.subprocess, "run", fake_pg_restore(calls=calls))
+    with pytest.raises(RestoreError, match="(?s)checksum.*Refusing"):
+        run_restore(CFG, backup, [], dry_run=False)
+    assert calls == []
+
+
+def test_intact_backup_with_manifest_restores(monkeypatch, tmp_path):
+    backup = tmp_path / "b.dump"
+    backup.write_bytes(b"good data")
+    write_manifest(backup, db_type=DbType.postgres, database="shop")
+    calls = []
+    monkeypatch.setattr(restore.subprocess, "run", fake_pg_restore(calls=calls))
+    run_restore(CFG, backup, [], dry_run=False)
+    assert len(calls) == 1        
