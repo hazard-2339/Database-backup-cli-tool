@@ -9,6 +9,7 @@ from dbbackup.backup import BackupError, format_size, run_backup
 from dbbackup.config import ConnectionConfig, DbType, password_from_env
 from dbbackup.connection import ConnectionTestError, check_connection
 from dbbackup.logger import setup_logging
+from dbbackup.manifest import list_manifests
 from dbbackup.restore import RestoreError, run_restore
 from dbbackup.retention import RetentionError, prune
 from dbbackup.storage import StorageError, StorageType, fetch_backup, get_storage
@@ -181,6 +182,28 @@ def prune_command(
         typer.echo(f"Deleted {count} backups, freed {size}.")
     else:
         typer.echo(f"Dry run: {count} backups ({size}) would be deleted. Add --yes to delete them.")
+
+@app.command("list")
+def list_command(
+    folder: str = typer.Option("backups", help="Local folder that holds the backups."),
+    db_type: Optional[DbType] = typer.Option(None, help="Only show backups of this database type."),
+    database: Optional[str] = typer.Option(None, help="Only show backups of this database."),
+):
+    """Show the backups in a folder, oldest first."""
+    if not Path(folder).is_dir():
+        typer.echo(f"List failed: Folder not found: {folder}", err=True)
+        raise typer.Exit(code=1)
+    manifests = list_manifests(folder, db_type, database)
+    if not manifests:
+        typer.echo("No backups with a manifest found.")
+        return
+    for m in manifests:
+        when = datetime.fromisoformat(m.created).astimezone().strftime("%Y-%m-%d %H:%M")
+        typer.echo(
+            f"{when}  {m.backup_type.value:<12}  {m.database:<15}  {format_size(m.size):>9}  {m.file}"
+        )
+    total = format_size(sum(m.size for m in manifests))
+    typer.echo(f"{len(manifests)} backups, {total} in total.")s
 
 if __name__ == "__main__":
     app()
