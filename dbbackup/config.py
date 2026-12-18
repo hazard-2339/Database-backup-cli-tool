@@ -1,5 +1,6 @@
 import os
 from enum import Enum
+from zipfile import Path
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -21,7 +22,10 @@ DEFAULT_PORTS = {
     DbType.mongodb: 27017,
     DbType.sqlite: 0,
 }
-
+BACKUP_EXTENSIONS = {
+    DbType.postgres: ".dump",
+    DbType.sqlite: ".sqlite.gz",
+}
 
 class ConnectionConfig(BaseModel):
     db_type: DbType
@@ -39,6 +43,10 @@ class ConnectionConfig(BaseModel):
 
     @property
     def is_file_based(self) -> bool:
+        
+    @property
+    def label(self) -> str:
+        return Path(self.database).stem if self.is_file_based else self.database        
         return self.db_type == DbType.sqlite
 
 

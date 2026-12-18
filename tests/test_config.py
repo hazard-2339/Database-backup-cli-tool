@@ -1,8 +1,19 @@
 import pytest
 from pydantic import ValidationError
 
-from dbbackup.config import BackupType, ConnectionConfig, DbType
+from dbbackup.config import BACKUP_EXTENSIONS, BackupType, ConnectionConfig, DbType
 
+
+
+def test_label_is_the_name_without_folders_or_extension():
+    sqlite_cfg = ConnectionConfig(db_type=DbType.sqlite, database="data/shop.db")
+    assert sqlite_cfg.label == "shop"
+    assert ConnectionConfig(db_type=DbType.postgres, database="shop").label == "shop"
+
+
+def test_backup_file_endings():
+    assert BACKUP_EXTENSIONS[DbType.postgres] == ".dump"
+    assert BACKUP_EXTENSIONS[DbType.sqlite] == ".sqlite.gz"
 
 def test_default_ports():
     assert ConnectionConfig(db_type=DbType.postgres, database="d").port == 5432
