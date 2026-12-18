@@ -1,5 +1,5 @@
+import sqlite3
 import subprocess
-
 import pytest
 
 from dbbackup import connection
@@ -66,3 +66,31 @@ def test_unsupported_database_type():
     cfg = ConnectionConfig(db_type=DbType.mysql, database="d")
     with pytest.raises(ConnectionTestError, match="not implemented yet"):
         check_connection(cfg)
+
+
+
+def make_sqlite(path):
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT)")
+    conn.commit()
+    conn.close()
+
+
+def test_sqlite_database_is_accepted(tmp_path):
+    db = tmp_path / "app.db"
+    make_sqlite(db)
+    check_connection(ConnectionConfig(db_type=DbType.sqlite, database=str(db)))
+
+
+def test_sqlite_missing_file_is_not_created(tmp_path):
+    db = tmp_path / "nope.db"
+    with pytest.raises(ConnectionTestError, match="file not found"):
+        check_connection(ConnectionConfig(db_type=DbType.sqlite, database=str(db)))
+    assert not db.exists()
+
+
+def test_sqlite_file_that_is_not_a_database(tmp_path):
+    db = tmp_path / "notes.db"
+    db.write_text("this is just text, not a database " * 10)
+    with pytest.raises(ConnectionTestError, match="not a valid SQLite database"):
+        check_connection(ConnectionConfig(db_type=DbType.sqlite, database=str(db)))

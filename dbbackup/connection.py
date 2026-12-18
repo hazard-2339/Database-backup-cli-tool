@@ -70,7 +70,10 @@ def check_sqlite(cfg: ConnectionConfig) -> None:
 
 def check_connection(cfg: ConnectionConfig) -> None:
     if cfg.db_type == DbType.postgres:
-        check_postgres(cfg)
+        check_postgres(cfg) 
+        
+    elif cfg.db_type == DbType.sqlite:
+        check_sqlite(cfg)
     else:
         raise ConnectionTestError(
             f"Connection checks for {cfg.db_type.value} are not implemented yet."
