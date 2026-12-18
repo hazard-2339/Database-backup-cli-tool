@@ -3,11 +3,11 @@ from enum import Enum
 
 from pydantic import BaseModel, Field, model_validator
 
-
 class DbType(str, Enum):
     postgres = "postgres"
     mysql = "mysql"
     mongodb = "mongodb"
+    sqlite = "sqlite"
 
 class BackupType(str, Enum):
     full = "full"
@@ -19,6 +19,7 @@ DEFAULT_PORTS = {
     DbType.postgres: 5432,
     DbType.mysql: 3306,
     DbType.mongodb: 27017,
+    DbType.sqlite: 0,
 }
 
 
@@ -35,6 +36,10 @@ class ConnectionConfig(BaseModel):
         if self.port == 0:
             self.port = DEFAULT_PORTS[self.db_type]
         return self
+
+    @property
+    def is_file_based(self) -> bool:
+        return self.db_type == DbType.sqlite
 
 
 def password_from_env() -> str:
