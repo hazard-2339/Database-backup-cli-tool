@@ -1,6 +1,7 @@
 import os
+import sqlite3
 import subprocess
-
+from pathlib import Path
 from dbbackup.config import ConnectionConfig, DbType
 
 TIMEOUT_SECONDS = 15
@@ -50,6 +51,21 @@ def check_postgres(cfg: ConnectionConfig) -> None:
         if "database" in err and "does not exist" in err:
             raise ConnectionTestError(f"Database '{cfg.database}' does not exist.")
         raise ConnectionTestError(f"Login failed: {err}")
+
+def check_sqlite(cfg: ConnectionConfig) -> None:
+    path = Path(cfg.database)
+    if not path.is_file():
+        raise ConnectionTestError(f"SQLite database file not found: {path}")
+    try:
+        conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=TIMEOUT_SECONDS)
+        try:
+            conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
+        finally:
+            conn.close()
+    except sqlite3.DatabaseError as error:
+        if "not a database" in str(error) or "malformed" in str(error):
+            raise ConnectionTestError(f"'{path}' is not a valid SQLite database ({error}).") from None
+        raise ConnectionTestError(f"Cannot open '{path}': {error}") from None    
 
 
 def check_connection(cfg: ConnectionConfig) -> None:

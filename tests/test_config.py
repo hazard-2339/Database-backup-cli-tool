@@ -35,4 +35,6 @@ def test_sqlite_has_no_port_and_is_file_based():
     cfg = ConnectionConfig(db_type=DbType.sqlite, database="data/app.db")
     assert cfg.port == 0
     assert cfg.is_file_based
+
+    
     assert not ConnectionConfig(db_type=DbType.postgres, database="d").is_file_based    
