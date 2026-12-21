@@ -1,6 +1,6 @@
 import os
 from enum import Enum
-from zipfile import Path
+from pathlib import Path
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -43,12 +43,11 @@ class ConnectionConfig(BaseModel):
 
     @property
     def is_file_based(self) -> bool:
-        
-    @property
-    def label(self) -> str:
-        return Path(self.database).stem if self.is_file_based else self.database        
         return self.db_type == DbType.sqlite
 
+    @property
+    def label(self) -> str:
+        return Path(self.database).stem if self.is_file_based else self.database
 
 def password_from_env() -> str:
     return os.environ.get("DB_PASSWORD", "")
