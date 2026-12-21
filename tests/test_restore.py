@@ -1,9 +1,13 @@
+import sqlite3
 import subprocess
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
 
 from dbbackup import restore
+from dbbackup.backup import run_backup
+from dbbackup.cli import app
 from dbbackup.config import ConnectionConfig, DbType
 from dbbackup.manifest import write_manifest
 from dbbackup.restore import RestoreError, parse_toc, run_restore, select_entries
@@ -187,4 +191,78 @@ def test_intact_backup_with_manifest_restores(monkeypatch, tmp_path):
     calls = []
     monkeypatch.setattr(restore.subprocess, "run", fake_pg_restore(calls=calls))
     run_restore(CFG, backup, [], dry_run=False)
-    assert len(calls) == 1        
+    assert len(calls) == 1
+
+
+def sqlite_cfg(path):
+    return ConnectionConfig(db_type=DbType.sqlite, database=str(path))
+
+
+def read_names(path):
+    conn = sqlite3.connect(path)
+    names = [row[0] for row in conn.execute("SELECT name FROM customers ORDER BY id")]
+    conn.close()
+    return names
+
+
+def make_sqlite_backup(tmp_path):
+    db = tmp_path / "shop.db"
+    conn = sqlite3.connect(db)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT)")
+    conn.executemany("INSERT INTO customers (name) VALUES (?)", [("Amina",), ("Brian",)])
+    conn.commit()
+    conn.close()
+    return run_backup(sqlite_cfg(db), tmp_path / "backups")
+
+
+def test_sqlite_restore_into_a_new_file(tmp_path):
+    backup = make_sqlite_backup(tmp_path)
+    target = tmp_path / "restored" / "new.db"
+    lines = run_restore(sqlite_cfg(target), backup, [], dry_run=False)
+    assert lines == ["TABLE customers (2 rows)"]
+    assert read_names(target) == ["Amina", "Brian"]
+
+
+def test_sqlite_dry_run_creates_nothing(tmp_path):
+    backup = make_sqlite_backup(tmp_path)
+    target = tmp_path / "new.db"
+    assert run_restore(sqlite_cfg(target), backup, [], dry_run=True) == ["TABLE customers (2 rows)"]
+    assert not target.exists()
+
+
+def test_sqlite_restore_never_overwrites_data(tmp_path):
+    backup = make_sqlite_backup(tmp_path)
+    target = tmp_path / "live.db"
+    conn = sqlite3.connect(target)
+    conn.execute("CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT)")
+    conn.execute("INSERT INTO customers (name) VALUES ('Keep me')")
+    conn.commit()
+    conn.close()
+    with pytest.raises(RestoreError, match="already contains data"):
+        run_restore(sqlite_cfg(target), backup, [], dry_run=False)
+    assert read_names(target) == ["Keep me"]
+
+
+def test_sqlite_restore_rejects_a_file_that_is_not_a_backup(tmp_path):
+    bad = tmp_path / "bad.sqlite.gz"
+    bad.write_bytes(b"this is not gzip data")
+    target = tmp_path / "new.db"
+    with pytest.raises(RestoreError, match="Cannot decompress"):
+        run_restore(sqlite_cfg(target), bad, [], dry_run=False)
+    assert not target.exists()
+
+
+def test_sqlite_selective_restore_is_not_ready_yet(tmp_path):
+    backup = make_sqlite_backup(tmp_path)
+    with pytest.raises(RestoreError, match="not implemented yet"):
+        run_restore(sqlite_cfg(tmp_path / "new.db"), backup, ["customers"], dry_run=False)
+
+
+def test_restore_command_can_create_a_new_sqlite_file(tmp_path):
+    backup = make_sqlite_backup(tmp_path)
+    target = tmp_path / "new.db"
+    result = CliRunner().invoke(
+        app, ["restore", "--db-type", "sqlite", "--database", str(target), "--file", str(backup)])
+    assert result.exit_code == 0
+    assert read_names(target) == ["Amina", "Brian"]

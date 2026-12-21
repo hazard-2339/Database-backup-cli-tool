@@ -1,0 +1,12 @@
+{
+  "format_version": 1,
+  "file": "shop_full_2026-12-22_002130.sqlite.gz",
+  "db_type": "sqlite",
+  "database": "shop",
+  "backup_type": "full",
+  "created": "2026-12-22T00:21:31.022959+03:00",
+  "size": 373,
+  "sha256": "2310b63f060f1d256ab2a9cf99fe48cbc8be7b34fcd8ceaf36e9910e2248d8dc",
+  "parent": null,
+  "base_full": null
+}

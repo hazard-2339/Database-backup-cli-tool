@@ -1,11 +1,18 @@
+import gzip
 import os
+import shutil
+import sqlite3
 import subprocess
+import tempfile
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
-from dbbackup.config import ConnectionConfig, DbType 
-
+from dbbackup.config import BACKUP_EXTENSIONS, ConnectionConfig, DbType
 from dbbackup.manifest import write_manifest
+
+COMPRESS_LEVEL = 6
+SQLITE_PAGES_PER_STEP = 1024
 
 
 class BackupError(Exception):
@@ -28,11 +35,11 @@ def reserve_backup_path(cfg: ConnectionConfig, output_dir: Path):
     That makes the claim atomic, so two runs starting at the same moment get different names.
     """
     timestamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
-    base = f"{cfg.database}_full_{timestamp}"
+    base = f"{cfg.label}_full_{timestamp}"
     counter = 1
     while True:
         suffix = "" if counter == 1 else f"_{counter}"
-        final_path = output_dir / f"{base}{suffix}.dump"
+        final_path = output_dir / f"{base}{suffix}{BACKUP_EXTENSIONS[cfg.db_type]}"
         partial_path = final_path.with_name(final_path.name + ".partial")
         if not final_path.exists():
             try:
@@ -82,13 +89,51 @@ def backup_postgres(cfg: ConnectionConfig, output_dir) -> Path:
     return final_path
 
 
+def _sqlite_snapshot(source_path: Path, snapshot: Path) -> None:
+    try:
+        with closing(sqlite3.connect(f"{source_path.resolve().as_uri()}?mode=ro", uri=True)) as source, \
+                closing(sqlite3.connect(snapshot)) as target:
+            source.backup(target, pages=SQLITE_PAGES_PER_STEP)
+    except sqlite3.Error as error:
+        raise BackupError(f"SQLite backup failed: {error}") from None
+
+
+def backup_sqlite(cfg: ConnectionConfig, output_dir) -> Path:
+    source_path = Path(cfg.database)
+    if not source_path.is_file():
+        raise BackupError(f"SQLite database file not found: {source_path}")
+    output_dir = Path(output_dir)
+    try:
+        output_dir.mkdir(parents=True, exist_ok=True)
+        final_path, partial_path = reserve_backup_path(cfg, output_dir)
+    except OSError as error:
+        raise BackupError(f"Cannot use the output folder '{output_dir}': {error}") from None
+
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot = Path(tmp) / "snapshot.sqlite"
+            _sqlite_snapshot(source_path, snapshot)
+            with open(snapshot, "rb") as src, gzip.open(partial_path, "wb", compresslevel=COMPRESS_LEVEL) as out:
+                shutil.copyfileobj(src, out)
+        partial_path.replace(final_path)
+    except OSError as error:
+        _discard(partial_path)
+        raise BackupError(f"Cannot write the backup file: {error}") from None
+    except BaseException:
+        _discard(partial_path)
+        raise
+    return final_path
+
+
 def run_backup(cfg: ConnectionConfig, output_dir) -> Path:
     if cfg.db_type == DbType.postgres:
         path = backup_postgres(cfg, output_dir)
+    elif cfg.db_type == DbType.sqlite:
+        path = backup_sqlite(cfg, output_dir)
     else:
         raise BackupError(f"Backups for {cfg.db_type.value} are not implemented yet.")
     try:
-        write_manifest(path, db_type=cfg.db_type, database=cfg.database)
+        write_manifest(path, db_type=cfg.db_type, database=cfg.label)
     except OSError as error:
         raise BackupError(
             f"The backup was saved at {path}, but its manifest could not be written: {error}"

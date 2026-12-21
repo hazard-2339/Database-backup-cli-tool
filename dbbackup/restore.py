@@ -1,7 +1,12 @@
+import gzip
 import os
 import re
+import shutil
+import sqlite3
 import subprocess
 import tempfile
+import zlib
+from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -145,6 +150,74 @@ def restore_postgres(cfg: ConnectionConfig, backup_file, tables: list, dry_run: 
     return visible
 
 
+def _sqlite_read_only(path: Path):
+    return closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True))
+
+
+def _sqlite_summary(path: Path) -> list:
+    with _sqlite_read_only(path) as conn:
+        names = [row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")]
+        lines = []
+        for name in names:
+            quoted = '"' + name.replace('"', '""') + '"'
+            count = conn.execute(f"SELECT count(*) FROM {quoted}").fetchone()[0]
+            lines.append(f"TABLE {name} ({count} rows)")
+    return lines
+
+
+def _decompress(backup_path: Path, snapshot: Path) -> None:
+    try:
+        with gzip.open(backup_path, "rb") as src, open(snapshot, "wb") as out:
+            shutil.copyfileobj(src, out)
+    except (OSError, EOFError, zlib.error) as error:
+        raise RestoreError(f"Cannot decompress the backup file: {error}") from None
+
+
+def _has_data(path: Path) -> bool:
+    with _sqlite_read_only(path) as conn:
+        count = conn.execute("SELECT count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchone()[0]
+    return count > 0
+
+
+def _write_sqlite(snapshot: Path, target: Path) -> None:
+    existed = target.exists()
+    try:
+        if existed and _has_data(target):
+            raise RestoreError(
+                f"'{target}' already contains data. Restore into a new file name or an empty database."
+            )
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(snapshot)) as source, closing(sqlite3.connect(target)) as destination:
+            source.backup(destination)
+    except (sqlite3.Error, OSError) as error:
+        if not existed:
+            target.unlink(missing_ok=True)
+        raise RestoreError(f"SQLite restore failed: {error}") from None
+
+
+def restore_sqlite(cfg: ConnectionConfig, backup_file, tables: list, dry_run: bool) -> list:
+    path = Path(backup_file)
+    if not path.is_file():
+        raise RestoreError(f"Backup file not found: {path}")
+    if tables:
+        raise RestoreError("Restoring only chosen tables from SQLite is not implemented yet.")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        snapshot = Path(tmp) / "snapshot.sqlite"
+        _decompress(path, snapshot)
+        try:
+            with closing(sqlite3.connect(snapshot)) as conn:
+                if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                    raise RestoreError("The backup is damaged (SQLite integrity check failed).")
+            summary = _sqlite_summary(snapshot)
+        except sqlite3.Error as error:
+            raise RestoreError(f"The backup does not contain a valid SQLite database: {error}") from None
+        if not dry_run:
+            _write_sqlite(snapshot, Path(cfg.database))
+    return summary
+
+
 def check_backup(backup_file) -> None:
     path = Path(backup_file)
     if not path.is_file():
@@ -159,4 +232,6 @@ def run_restore(cfg: ConnectionConfig, backup_file, tables: list, dry_run: bool)
     check_backup(backup_file)
     if cfg.db_type == DbType.postgres:
         return restore_postgres(cfg, backup_file, tables, dry_run)
+    if cfg.db_type == DbType.sqlite:
+        return restore_sqlite(cfg, backup_file, tables, dry_run)
     raise RestoreError(f"Restores for {cfg.db_type.value} are not implemented yet.")

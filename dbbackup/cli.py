@@ -99,7 +99,7 @@ def restore(
     tables = table or []
 
     def do_restore():
-        if not dry_run:
+        if not dry_run and not cfg.is_file_based:
             check_connection(cfg)
         with tempfile.TemporaryDirectory() as tmp:
             local_file = fetch_backup(file, tmp)
