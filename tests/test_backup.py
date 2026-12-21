@@ -1,3 +1,5 @@
+import gzip
+import sqlite3
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -124,4 +126,66 @@ def test_manifest_write_failure_is_a_backup_error(monkeypatch, tmp_path):
     monkeypatch.setattr(backup.subprocess, "run", fake_pg_dump())
     monkeypatch.setattr(backup, "write_manifest", disk_full)
     with pytest.raises(BackupError, match="manifest could not be written"):
-        run_backup(CFG, tmp_path)        
+        run_backup(CFG, tmp_path)
+
+
+def make_sqlite(path):
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT)")
+    conn.executemany("INSERT INTO customers (name) VALUES (?)", [("Amina",), ("Brian",)])
+    conn.commit()
+    conn.close()
+
+
+def sqlite_cfg(path):
+    return ConnectionConfig(db_type=DbType.sqlite, database=str(path))
+
+
+def test_sqlite_backup_is_compressed_and_restorable(tmp_path):
+    db = tmp_path / "data" / "shop.db"
+    db.parent.mkdir()
+    make_sqlite(db)
+    path = run_backup(sqlite_cfg(db), tmp_path / "backups")
+    assert path.name.startswith("shop_full_") and path.name.endswith(".sqlite.gz")
+    assert list(path.parent.glob("*.partial")) == []
+
+    copy = tmp_path / "copy.db"
+    copy.write_bytes(gzip.decompress(path.read_bytes()))
+    conn = sqlite3.connect(copy)
+    assert conn.execute("SELECT name FROM customers ORDER BY id").fetchall() == [("Amina",), ("Brian",)]
+    conn.close()
+
+
+def test_sqlite_backup_has_a_manifest_named_by_label(tmp_path):
+    db = tmp_path / "shop.db"
+    make_sqlite(db)
+    path = run_backup(sqlite_cfg(db), tmp_path / "backups")
+    manifest = read_manifest(path)
+    assert manifest.db_type == DbType.sqlite
+    assert manifest.database == "shop"
+    assert manifest.sha256 == sha256_file(path)
+
+
+def test_sqlite_source_is_not_modified(tmp_path):
+    db = tmp_path / "shop.db"
+    make_sqlite(db)
+    before = db.read_bytes()
+    run_backup(sqlite_cfg(db), tmp_path / "backups")
+    assert db.read_bytes() == before
+
+
+def test_missing_sqlite_file_creates_nothing(tmp_path):
+    out = tmp_path / "backups"
+    with pytest.raises(BackupError, match="file not found"):
+        run_backup(sqlite_cfg(tmp_path / "nope.db"), out)
+    assert not out.exists()
+    assert not (tmp_path / "nope.db").exists()
+
+
+def test_file_that_is_not_a_database_leaves_no_backup(tmp_path):
+    db = tmp_path / "notes.db"
+    db.write_text("this is just text, not a database " * 10)
+    out = tmp_path / "backups"
+    with pytest.raises(BackupError, match="SQLite backup failed"):
+        run_backup(sqlite_cfg(db), out)
+    assert list(out.iterdir()) == []
