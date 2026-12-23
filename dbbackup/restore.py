@@ -154,14 +154,33 @@ def _sqlite_read_only(path: Path):
     return closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True))
 
 
-def _sqlite_summary(path: Path) -> list:
+def _quote(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _sqlite_tables(path: Path) -> list:
     with _sqlite_read_only(path) as conn:
-        names = [row[0] for row in conn.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")]
-        lines = []
+        rows = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+        return [row[0] for row in rows]
+
+
+def _choose_tables(available: list, wanted: list) -> list:
+    by_lower = {name.lower(): name for name in available}
+    missing = [name for name in wanted if name.lower() not in by_lower]
+    if missing:
+        raise RestoreError(
+            f"Table not found in the backup: {', '.join(missing)}. "
+            f"Available: {', '.join(available) or 'none'}."
+        )
+    return list(dict.fromkeys(by_lower[name.lower()] for name in wanted))
+
+
+def _sqlite_summary(path: Path, names: list) -> list:
+    lines = []
+    with _sqlite_read_only(path) as conn:
         for name in names:
-            quoted = '"' + name.replace('"', '""') + '"'
-            count = conn.execute(f"SELECT count(*) FROM {quoted}").fetchone()[0]
+            count = conn.execute(f"SELECT count(*) FROM {_quote(name)}").fetchone()[0]
             lines.append(f"TABLE {name} ({count} rows)")
     return lines
 
@@ -196,13 +215,52 @@ def _write_sqlite(snapshot: Path, target: Path) -> None:
         raise RestoreError(f"SQLite restore failed: {error}") from None
 
 
+def _copy_table(conn, name: str) -> None:
+    if conn.execute("SELECT 1 FROM main.sqlite_master WHERE name = ? COLLATE NOCASE", (name,)).fetchone():
+        raise RestoreError(f"'{name}' already exists in the target database. Nothing was restored.")
+
+    create = conn.execute(
+        "SELECT sql FROM backup.sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone()[0]
+    conn.execute(create)
+
+    columns = ", ".join(
+        _quote(row[1]) for row in conn.execute(f"PRAGMA backup.table_info({_quote(name)})"))
+    conn.execute(
+        f"INSERT INTO main.{_quote(name)} ({columns}) SELECT {columns} FROM backup.{_quote(name)}")
+
+    # Indexes and triggers come after the data, so triggers do not fire on the copied rows.
+    extras = conn.execute(
+        "SELECT sql FROM backup.sqlite_master "
+        "WHERE type IN ('index', 'trigger') AND tbl_name = ? AND sql IS NOT NULL", (name,)).fetchall()
+    for (sql,) in extras:
+        conn.execute(sql)
+
+
+def _write_sqlite_tables(snapshot: Path, target: Path, names: list) -> None:
+    existed = target.exists()
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # isolation_level=None lets us write BEGIN, COMMIT and ROLLBACK ourselves.
+        with closing(sqlite3.connect(target, isolation_level=None)) as conn:
+            conn.execute("ATTACH DATABASE ? AS backup", (str(snapshot),))
+            conn.execute("BEGIN")
+            try:
+                for name in names:
+                    _copy_table(conn, name)
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+    except (sqlite3.Error, OSError) as error:
+        if not existed:
+            target.unlink(missing_ok=True)
+        raise RestoreError(f"SQLite restore failed: {error}\nNo tables were restored.") from None
+
+
 def restore_sqlite(cfg: ConnectionConfig, backup_file, tables: list, dry_run: bool) -> list:
     path = Path(backup_file)
     if not path.is_file():
         raise RestoreError(f"Backup file not found: {path}")
-    if tables:
-        raise RestoreError("Restoring only chosen tables from SQLite is not implemented yet.")
-
     with tempfile.TemporaryDirectory() as tmp:
         snapshot = Path(tmp) / "snapshot.sqlite"
         _decompress(path, snapshot)
@@ -210,11 +268,17 @@ def restore_sqlite(cfg: ConnectionConfig, backup_file, tables: list, dry_run: bo
             with closing(sqlite3.connect(snapshot)) as conn:
                 if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                     raise RestoreError("The backup is damaged (SQLite integrity check failed).")
-            summary = _sqlite_summary(snapshot)
+            available = _sqlite_tables(snapshot)
+            names = _choose_tables(available, tables) if tables else available
+            summary = _sqlite_summary(snapshot, names)
         except sqlite3.Error as error:
             raise RestoreError(f"The backup does not contain a valid SQLite database: {error}") from None
         if not dry_run:
-            _write_sqlite(snapshot, Path(cfg.database))
+            target = Path(cfg.database)
+            if tables:
+                _write_sqlite_tables(snapshot, target, names)
+            else:
+                _write_sqlite(snapshot, target)
     return summary
 
 

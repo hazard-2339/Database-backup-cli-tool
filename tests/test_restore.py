@@ -253,10 +253,63 @@ def test_sqlite_restore_rejects_a_file_that_is_not_a_backup(tmp_path):
     assert not target.exists()
 
 
-def test_sqlite_selective_restore_is_not_ready_yet(tmp_path):
-    backup = make_sqlite_backup(tmp_path)
-    with pytest.raises(RestoreError, match="not implemented yet"):
-        run_restore(sqlite_cfg(tmp_path / "new.db"), backup, ["customers"], dry_run=False)
+def make_shop_backup(tmp_path):
+    db = tmp_path / "shop.db"
+    conn = sqlite3.connect(db)
+    conn.executescript("""
+        CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT);
+        CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER, total REAL);
+        CREATE INDEX orders_by_customer ON orders (customer_id);
+        CREATE TRIGGER no_negative BEFORE INSERT ON orders WHEN NEW.total < 0
+        BEGIN SELECT RAISE(ABORT, 'negative total'); END;
+        INSERT INTO customers (name) VALUES ('Amina'), ('Brian');
+        INSERT INTO orders (customer_id, total) VALUES (1, 1200), (2, 450), (1, 980);
+    """)
+    conn.close()
+    return run_backup(sqlite_cfg(db), tmp_path / "backups")
+
+
+def schema_names(path):
+    conn = sqlite3.connect(path)
+    names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+    conn.close()
+    return names
+
+
+def test_sqlite_restores_only_the_chosen_table(tmp_path):
+    backup = make_shop_backup(tmp_path)
+    target = tmp_path / "new.db"
+    lines = run_restore(sqlite_cfg(target), backup, ["Orders"], dry_run=False)
+    assert lines == ["TABLE orders (3 rows)"]
+    assert schema_names(target) == {"orders", "orders_by_customer", "no_negative"}
+    conn = sqlite3.connect(target)
+    assert conn.execute("SELECT sum(total) FROM orders").fetchone()[0] == 2630
+    conn.close()
+
+
+def test_sqlite_selected_table_can_join_an_existing_database(tmp_path):
+    backup = make_shop_backup(tmp_path)
+    target = tmp_path / "live.db"
+    run_restore(sqlite_cfg(target), backup, ["customers"], dry_run=False)
+    run_restore(sqlite_cfg(target), backup, ["orders"], dry_run=False)
+    assert {"customers", "orders"} <= schema_names(target)
+
+
+def test_sqlite_existing_table_stops_the_whole_restore(tmp_path):
+    backup = make_shop_backup(tmp_path)
+    target = tmp_path / "live.db"
+    run_restore(sqlite_cfg(target), backup, ["orders"], dry_run=False)
+    with pytest.raises(RestoreError, match="'orders' already exists"):
+        run_restore(sqlite_cfg(target), backup, ["customers", "orders"], dry_run=False)
+    assert "customers" not in schema_names(target)
+
+
+def test_sqlite_unknown_table_lists_the_available_ones(tmp_path):
+    backup = make_shop_backup(tmp_path)
+    target = tmp_path / "new.db"
+    with pytest.raises(RestoreError, match="Available: customers, orders"):
+        run_restore(sqlite_cfg(target), backup, ["nothing"], dry_run=False)
+    assert not target.exists()
 
 
 def test_restore_command_can_create_a_new_sqlite_file(tmp_path):
