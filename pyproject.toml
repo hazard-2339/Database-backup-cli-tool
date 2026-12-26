@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dbbackup"
+version = "0.1.0"
+description = "Back up, verify and restore PostgreSQL and SQLite databases from the command line."
+requires-python = ">=3.11"
+dependencies = [
+    "typer>=0.12",
+    "pydantic>=2.0",
+]
+
+[project.optional-dependencies]
+s3 = ["boto3"]
+dev = ["pytest", "boto3"]
+
+[project.scripts]
+dbbackup = "dbbackup.cli:app"
+
+[tool.setuptools]
+packages = ["dbbackup"]

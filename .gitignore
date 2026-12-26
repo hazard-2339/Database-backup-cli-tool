@@ -10,3 +10,5 @@ logs/
 *.dump
 *.gz
 .env
+*.egg-info/
+build/
