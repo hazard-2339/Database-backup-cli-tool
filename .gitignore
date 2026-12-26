@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.vscode/
+backups/
+logs/
+*.db
+*.db-wal
+*.db-shm
+*.dump
+*.gz
+.env
